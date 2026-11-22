@@ -324,7 +324,7 @@ class CustomVoid
             ];
         }
         if ($voucher->total > 0) {
-            $ppn = Account::where('code', CustomHelper::getAccountMapping('TAX'))->first();
+            $ppn = Account::where('code', CustomHelper::getAccountMapping('PPN_MASUKAN'))->first();
             $total_ppn = $voucher->bill_value * ($voucher->tax_ppn / 100);
             if ($ppn && $total_ppn != 0) {
                 $trans_2 = CustomHelper::updateOrCreateJournalEntry([
@@ -777,7 +777,7 @@ class CustomVoid
 
 
         // keluar PPN
-        $acct_ppn = Account::where('code', CustomHelper::getAccountMapping('TAX'))->first();
+        $acct_ppn = Account::where('code', CustomHelper::getAccountMapping('DEBT_PPN'))->first();
         if ($acct_ppn) {
             $price_ppn = $invoice->price_total_exclude_ppn * ($invoice->tax_ppn / 100);
             if ($price_ppn != 0) {

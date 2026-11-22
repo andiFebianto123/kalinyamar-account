@@ -43,7 +43,7 @@ class RebuildVoucherJournals extends Command
             if (!file_exists($filePath)) {
                 // Cek juga relatif dari folder storage/app atau root project jika dipanggil singkat
                 $altPath = base_path($filePath);
-                if (file_exists($altPath)) {
+                if (file_exists($altPath)) { 
                     $filePath = $altPath;
                 } else {
                     $this->error("File Excel tidak ditemukan di path: {$filePath}");

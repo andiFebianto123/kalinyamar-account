@@ -88,6 +88,7 @@
             // 'AKSES MENU FA'
             'MENU INDEX FA VOUCHER',
             'MENU INDEX FA PEMBAYARAN',
+            'MENU INDEX FA PENYETORAN PAJAK',
         ])->count() > 0)
 <x-menu-group-custom
     title="{{trans('backpack::crud.menu.fa')}}"
@@ -98,6 +99,9 @@
     @endif
     @if($permissions->contains('name', 'MENU INDEX FA PEMBAYARAN'))
     <x-menu-group-item-custom title="{{trans('backpack::crud.menu.voucher_payment')}}" icon="la la-circle-notch" :link="backpack_url('fa/voucher-payment')" />
+    @endif
+    @if($permissions->contains('name', 'MENU INDEX FA PENYETORAN PAJAK'))
+    <x-menu-group-item-custom title="{{trans('backpack::crud.menu.tax_payment')}}" icon="la la-circle-notch" :link="backpack_url('fa/tax-payment')" />
     @endif
 </x-menu-group-custom>
 @endif

@@ -249,6 +249,7 @@ return [
         'fa' => 'FA',
         'voucher' => 'Voucher',
         'voucher_payment' => 'Pembayaran',
+        'tax_payment' => 'Penyetoran Pajak',
         'monitoring_project' => 'Monitoring Proyek',
         'project_system_setup' => 'Project System Setup',
         'project_list' => 'Daftar Proyek',

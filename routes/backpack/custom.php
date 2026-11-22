@@ -28,6 +28,7 @@ use App\Http\Controllers\Admin\ProjectListReportCrudController;
 use App\Http\Controllers\Admin\ProjectSystemSetupCrudController;
 use App\Http\Controllers\Admin\MonitoringTrackerCrudController;
 use App\Http\Controllers\Admin\VoucherPaymentPlanCrudController;
+use App\Http\Controllers\Admin\TaxPaymentController;
 
 
 // --------------------------
@@ -205,6 +206,13 @@ Route::group([
         Route::get('voucher/get_client_selected_ajax', [VoucherCrudController::class, 'clientSelectedAjax']);
         Route::get('voucher/get_account_source_selected_ajax', [VoucherCrudController::class, 'castAccountSelectedAjax']);
         Route::get('voucher/{id}/print', [VoucherCrudController::class, 'print']);
+
+        Route::get('tax-payment', [TaxPaymentController::class, 'index'])->name('admin.fa.tax-payment.index');
+        Route::get('tax-payment/datatable', [TaxPaymentController::class, 'datatable'])->name('admin.fa.tax-payment.datatable');
+        Route::get('tax-payment/period-summary', [TaxPaymentController::class, 'getPeriodSummary'])->name('admin.fa.tax-payment.period-summary');
+        Route::post('tax-payment/store', [TaxPaymentController::class, 'store'])->name('admin.fa.tax-payment.store');
+        Route::get('tax-payment/{id}/detail-journal', [TaxPaymentController::class, 'detailJournal'])->name('admin.fa.tax-payment.detail-journal');
+        Route::delete('tax-payment/{id}', [TaxPaymentController::class, 'destroy'])->name('admin.fa.tax-payment.destroy');
     });
 
     Route::prefix('monitoring')->group(function () {

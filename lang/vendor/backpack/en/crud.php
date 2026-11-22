@@ -208,6 +208,7 @@ return [
 
     'menu' => [
         'tracker' => 'Monitoring Tracker',
+        'tax_payment' => 'Tax Payment',
     ],
     'monitoring_tracker' => [
         'tab' => [
