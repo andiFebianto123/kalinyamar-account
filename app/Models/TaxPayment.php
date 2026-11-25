@@ -13,6 +13,7 @@ class TaxPayment extends Model
 
     public const PPN_KELUARAN_CODE = '20301';
     public const PPN_MASUKAN_CODE = '10701';
+    public const PPN_LEBIH_BAYAR_CODE = '10703';
 
     public const STATUS_POSTED = 'POSTED';
 
@@ -34,6 +35,8 @@ class TaxPayment extends Model
         'ppn_keluaran',
         'ppn_masukan',
         'ppn_masukan_credited',
+        'ppn_overpayment_added',
+        'ppn_overpayment_used',
         'ppn_status',
         'nominal_paid',
         'status',
@@ -48,6 +51,8 @@ class TaxPayment extends Model
         'ppn_keluaran' => 'float',
         'ppn_masukan' => 'float',
         'ppn_masukan_credited' => 'float',
+        'ppn_overpayment_added' => 'float',
+        'ppn_overpayment_used' => 'float',
         'nominal_paid' => 'float',
     ];
 
@@ -155,6 +160,7 @@ class TaxPayment extends Model
         $requiredAccounts = [
             ['code' => '107', 'name' => 'Pajak Dibayar Dimuka', 'level' => 2, 'type' => 'Assets', 'finance_statement' => 'Balance Sheet'],
             ['code' => self::PPN_MASUKAN_CODE, 'name' => 'PPN Masukan', 'level' => 3, 'type' => 'Assets', 'finance_statement' => 'Balance Sheet'],
+            ['code' => self::PPN_LEBIH_BAYAR_CODE, 'name' => 'Lebih Bayar PPN', 'level' => 3, 'type' => 'Assets', 'finance_statement' => 'Balance Sheet'],
             ['code' => '203', 'name' => 'Hutang Pajak', 'level' => 2, 'type' => 'Liabilities', 'finance_statement' => 'Balance Sheet'],
             ['code' => self::PPN_KELUARAN_CODE, 'name' => 'PPN Keluaran', 'level' => 3, 'type' => 'Liabilities', 'finance_statement' => 'Balance Sheet'],
             ['code' => '20302', 'name' => 'Hutang PPh 21', 'level' => 3, 'type' => 'Liabilities', 'finance_statement' => 'Balance Sheet'],
@@ -178,6 +184,20 @@ class TaxPayment extends Model
                 ]
             );
         }
+    }
+
+    public static function getAvailableOverpaymentBalance(): float
+    {
+        $account = Account::where('code', self::PPN_LEBIH_BAYAR_CODE)->first();
+        if (!$account) {
+            return 0.0;
+        }
+
+        $balance = (float) JournalEntry::where('account_id', $account->id)
+            ->selectRaw('COALESCE(SUM(debit - credit), 0) as balance')
+            ->value('balance');
+
+        return max(0.0, round($balance, 2));
     }
 
     public function getPeriodLabelAttribute(): string

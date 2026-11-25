@@ -300,16 +300,23 @@
                 </div>
                 <div class="tax-ppn-divider"></div>
                 @if($currentPpnSummary['ppn_status'] === 'LEBIH_BAYAR')
-                    <div class="tax-ppn-row mb-0">
+                    <div class="tax-ppn-row">
                         <span class="fw-bold text-dark">Estimasi Lebih Bayar:</span>
                         <span class="fw-bold text-success">Rp {{ number_format($currentPpnSummary['lebih_bayar'], 0, ',', '.') }}</span>
                     </div>
                 @else
-                    <div class="tax-ppn-row mb-0">
+                    <div class="tax-ppn-row">
                         <span class="fw-bold text-dark">Estimasi Kurang Bayar:</span>
                         <span class="fw-bold text-primary">Rp {{ number_format($currentPpnSummary['kurang_bayar'], 0, ',', '.') }}</span>
                     </div>
                 @endif
+                <div class="tax-ppn-divider"></div>
+                <div class="tax-ppn-row mb-0">
+                    <span class="text-muted fw-semibold">Saldo Lebih Bayar (10703):</span>
+                    <span class="fw-bold {{ $availableOverpayment > 0 ? 'text-success' : 'text-secondary' }}">
+                        Rp {{ number_format($availableOverpayment, 0, ',', '.') }}
+                    </span>
+                </div>
             </div>
         </div>
 
@@ -479,6 +486,28 @@
                                     <div id="ppnNetTitle" class="small fw-bold text-uppercase opacity-75">PPN Kurang Bayar</div>
                                     <div id="ppnNetAmount" class="fs-4 fw-bold my-1">Rp 0</div>
                                     <div id="ppnNetSubtitle" class="small opacity-75">Wajib disetor ke Negara</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- Kompensasi Saldo Lebih Bayar (10703) --}}
+                        <div id="ppnOverpaymentBox" class="mt-3 p-3 bg-white border border-success-subtle rounded-3 d-none">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" id="inputUseOverpayment" name="use_overpayment" value="1">
+                                    <label class="form-check-label fw-semibold text-dark small" for="inputUseOverpayment">
+                                        Potong dari Saldo Lebih Bayar PPN (10703)
+                                    </label>
+                                    <div class="small text-muted">
+                                        Saldo tersedia: <span id="ppnAvailableOverpaymentText" class="fw-bold text-success">Rp 0</span>
+                                    </div>
+                                </div>
+                                <div id="ppnOverpaymentAmountWrap" class="d-none" style="min-width: 220px;">
+                                    <label for="inputOverpaymentUsed" class="form-label small fw-bold text-muted mb-1">Nominal Dipotong (10703)</label>
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text bg-white fw-bold text-success">Rp</span>
+                                        <input type="number" step="0.01" min="0" id="inputOverpaymentUsed" name="ppn_overpayment_used" class="form-control fw-bold text-success" value="0">
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -715,6 +744,13 @@
     const ppnNetTitle = document.getElementById('ppnNetTitle');
     const ppnNetAmount = document.getElementById('ppnNetAmount');
     const ppnNetSubtitle = document.getElementById('ppnNetSubtitle');
+    const ppnOverpaymentBox = document.getElementById('ppnOverpaymentBox');
+    const inputUseOverpayment = document.getElementById('inputUseOverpayment');
+    const ppnAvailableOverpaymentText = document.getElementById('ppnAvailableOverpaymentText');
+    const ppnOverpaymentAmountWrap = document.getElementById('ppnOverpaymentAmountWrap');
+    const inputOverpaymentUsed = document.getElementById('inputOverpaymentUsed');
+
+    let currentAvailableOverpayment = Number(@json($availableOverpayment)) || 0;
 
     const pphPanelHeading = document.getElementById('pphPanelHeading');
     const pphCoaBadge = document.getElementById('pphCoaBadge');
@@ -737,7 +773,7 @@
         formError.classList.remove('d-none');
     }
 
-    function updatePpnLiveCard() {
+    function updatePpnLiveCard(autoFillOverpayment) {
         if (!inputPpnKeluaran || !inputPpnMasukan || !ppnNetCard) return;
 
         const keluaran = Math.max(0, Number(inputPpnKeluaran.value) || 0);
@@ -746,20 +782,80 @@
         ppnNetCard.classList.remove('kurang-bayar', 'lebih-bayar', 'nihil');
 
         if (keluaran > masukan) {
-            const diff = keluaran - masukan;
-            ppnNetCard.classList.add('kurang-bayar');
-            ppnNetTitle.textContent = 'PPN Kurang Bayar';
-            ppnNetAmount.textContent = formatRupiah(diff);
-            ppnNetSubtitle.textContent = 'Wajib disetor ke Negara';
-            updateCashRequirement(true);
+            const rawKurangBayar = keluaran - masukan;
+            const maxUsable = Math.min(rawKurangBayar, currentAvailableOverpayment);
+
+            if (ppnOverpaymentBox && ppnAvailableOverpaymentText) {
+                ppnAvailableOverpaymentText.textContent = formatRupiah(currentAvailableOverpayment);
+                ppnOverpaymentBox.classList.toggle('d-none', currentAvailableOverpayment <= 0);
+            }
+
+            let usedOverpayment = 0;
+            if (currentAvailableOverpayment > 0 && inputUseOverpayment && inputUseOverpayment.checked) {
+                if (ppnOverpaymentAmountWrap) {
+                    ppnOverpaymentAmountWrap.classList.remove('d-none');
+                }
+                if (autoFillOverpayment === true) {
+                    inputOverpaymentUsed.value = maxUsable;
+                }
+                let enteredUse = Math.max(0, Number(inputOverpaymentUsed.value) || 0);
+                if (enteredUse > maxUsable) {
+                    enteredUse = maxUsable;
+                    inputOverpaymentUsed.value = maxUsable;
+                }
+                usedOverpayment = enteredUse;
+            } else {
+                if (ppnOverpaymentAmountWrap) {
+                    ppnOverpaymentAmountWrap.classList.add('d-none');
+                }
+                if (inputOverpaymentUsed) {
+                    inputOverpaymentUsed.value = 0;
+                }
+            }
+
+            const finalCashPay = Math.max(0, rawKurangBayar - usedOverpayment);
+
+            if (finalCashPay > 0) {
+                ppnNetCard.classList.add('kurang-bayar');
+                ppnNetTitle.textContent = 'PPN Kurang Bayar';
+                ppnNetAmount.textContent = formatRupiah(finalCashPay);
+                ppnNetSubtitle.textContent = usedOverpayment > 0
+                    ? 'Setelah dipotong Saldo 10703 (' + formatRupiah(usedOverpayment) + ')'
+                    : 'Wajib disetor ke Negara';
+                updateCashRequirement(true);
+            } else {
+                ppnNetCard.classList.add('lebih-bayar');
+                ppnNetTitle.textContent = 'Lunas via Saldo 10703';
+                ppnNetAmount.textContent = 'Rp 0';
+                ppnNetSubtitle.textContent = 'Dipotong Saldo Lebih Bayar ' + formatRupiah(usedOverpayment) + ' (Kas Rp 0)';
+                updateCashRequirement(false);
+            }
         } else if (masukan > keluaran) {
+            if (ppnOverpaymentBox) {
+                ppnOverpaymentBox.classList.add('d-none');
+            }
+            if (inputUseOverpayment) {
+                inputUseOverpayment.checked = false;
+            }
+            if (inputOverpaymentUsed) {
+                inputOverpaymentUsed.value = 0;
+            }
             const diff = masukan - keluaran;
             ppnNetCard.classList.add('lebih-bayar');
             ppnNetTitle.textContent = 'PPN Lebih Bayar';
             ppnNetAmount.textContent = formatRupiah(diff);
-            ppnNetSubtitle.textContent = 'Kompensasi ke masa berikutnya (Kas Rp 0)';
+            ppnNetSubtitle.textContent = 'Masuk ke Saldo 10703 (Kas Rp 0)';
             updateCashRequirement(false);
         } else {
+            if (ppnOverpaymentBox) {
+                ppnOverpaymentBox.classList.add('d-none');
+            }
+            if (inputUseOverpayment) {
+                inputUseOverpayment.checked = false;
+            }
+            if (inputOverpaymentUsed) {
+                inputOverpaymentUsed.value = 0;
+            }
             ppnNetCard.classList.add('nihil');
             ppnNetTitle.textContent = 'PPN Nihil';
             ppnNetAmount.textContent = 'Rp 0';
@@ -820,13 +916,17 @@
 
             const data = json.data;
             if (isPpn) {
+                currentAvailableOverpayment = Number(data.available_overpayment) || 0;
                 ppnPeriodBadge.textContent = data.period_label;
                 ppnLoadingBadge.textContent = 'Data diambil dari COA 20301 & 10701';
                 inputPpnKeluaran.value = data.ppn_keluaran;
                 inputPpnMasukan.value = data.ppn_masukan;
                 ppnKeluaranMeta.textContent = 'Pajak dipungut (Kredit) • ' + data.keluaran_count + ' entri jurnal';
                 ppnMasukanMeta.textContent = 'Kredit pajak (Debet) • ' + data.masukan_count + ' entri jurnal';
-                updatePpnLiveCard();
+                if (inputUseOverpayment) {
+                    inputUseOverpayment.checked = (currentAvailableOverpayment > 0 && Number(data.ppn_keluaran) > Number(data.ppn_masukan));
+                }
+                updatePpnLiveCard(true);
             } else {
                 pphPanelHeading.textContent = data.tax_label;
                 pphCoaBadge.textContent = 'COA: ' + data.account_code;
@@ -867,8 +967,14 @@
             clearFormError();
             fetchPeriodSummary();
         });
-        inputPpnKeluaran.addEventListener('input', updatePpnLiveCard);
-        inputPpnMasukan.addEventListener('input', updatePpnLiveCard);
+        inputPpnKeluaran.addEventListener('input', function () { updatePpnLiveCard(true); });
+        inputPpnMasukan.addEventListener('input', function () { updatePpnLiveCard(true); });
+        if (inputUseOverpayment) {
+            inputUseOverpayment.addEventListener('change', function () { updatePpnLiveCard(true); });
+        }
+        if (inputOverpaymentUsed) {
+            inputOverpaymentUsed.addEventListener('input', function () { updatePpnLiveCard(false); });
+        }
 
         formBayar.addEventListener('submit', async function (e) {
             e.preventDefault();
@@ -884,6 +990,8 @@
                 notes: inputNotes.value.trim(),
                 ppn_keluaran: Number(inputPpnKeluaran.value) || 0,
                 ppn_masukan: Number(inputPpnMasukan.value) || 0,
+                use_overpayment: !!(inputUseOverpayment && inputUseOverpayment.checked),
+                ppn_overpayment_used: inputOverpaymentUsed ? (Number(inputOverpaymentUsed.value) || 0) : 0,
                 nominal_pph: Number(inputNominalPph.value) || 0,
             };
 
@@ -989,7 +1097,14 @@
                         if (rowData.tax_type === 'PPN' && rowData.ppn_status === 'LEBIH_BAYAR') {
                             const sub = document.createElement('div');
                             sub.className = 'small text-success mt-1 fw-semibold';
-                            sub.textContent = 'Kompensasi Lebih Bayar';
+                            sub.textContent = (Number(rowData.ppn_overpayment_added) || 0) > 0
+                                ? '+' + rowData.ppn_overpayment_added_formatted + ' ke Saldo 10703'
+                                : 'Kompensasi Lebih Bayar';
+                            td.appendChild(sub);
+                        } else if (rowData.tax_type === 'PPN' && (Number(rowData.ppn_overpayment_used) || 0) > 0) {
+                            const sub = document.createElement('div');
+                            sub.className = 'small text-primary mt-1 fw-semibold';
+                            sub.textContent = 'Dipotong Saldo 10703: ' + rowData.ppn_overpayment_used_formatted;
                             td.appendChild(sub);
                         } else if (rowData.tax_type === 'PPN' && rowData.ppn_status === 'NIHIL') {
                             const sub = document.createElement('div');

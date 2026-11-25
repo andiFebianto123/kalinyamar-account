@@ -123,6 +123,7 @@ class TaxPaymentController extends Controller
             'period_label' => TaxPayment::formatPeriod($month, $year),
             'ppn_keluaran_code' => TaxPayment::PPN_KELUARAN_CODE,
             'ppn_masukan_code' => TaxPayment::PPN_MASUKAN_CODE,
+            'ppn_lebih_bayar_code' => TaxPayment::PPN_LEBIH_BAYAR_CODE,
             'raw_keluaran' => round($rawKeluaran, 2),
             'raw_masukan' => round($rawMasukan, 2),
             'settled_keluaran' => round($settledKeluaran, 2),
@@ -131,6 +132,7 @@ class TaxPaymentController extends Controller
             'ppn_masukan' => $ppnMasukan,
             'kurang_bayar' => $kurangBayar,
             'lebih_bayar' => $lebihBayar,
+            'available_overpayment' => TaxPayment::getAvailableOverpaymentBalance(),
             'ppn_status' => $ppnStatus,
             'keluaran_count' => $keluaranCount,
             'masukan_count' => $masukanCount,
@@ -212,6 +214,7 @@ class TaxPaymentController extends Controller
         $totalTransactions = (int) ($stats->total_count ?? 0);
 
         $currentPpnSummary = $this->calculatePpnSummaryForPeriod($now->year, $now->month);
+        $availableOverpayment = (float) ($currentPpnSummary['available_overpayment'] ?? 0);
 
         $castAccounts = CastAccount::where('status', CastAccount::CASH)
             ->orderBy('name')
@@ -229,6 +232,7 @@ class TaxPaymentController extends Controller
             'totalPaidYear' => $totalPaidYear,
             'totalTransactions' => $totalTransactions,
             'currentPpnSummary' => $currentPpnSummary,
+            'availableOverpayment' => $availableOverpayment,
             'castAccounts' => $castAccounts,
             'taxOptions' => TaxPayment::getTaxOptions(),
             'months' => TaxPayment::getMonthNames(),
@@ -328,9 +332,15 @@ class TaxPaymentController extends Controller
             $opt = $taxOptions[$item->tax_type] ?? null;
             $group = $opt['group'] ?? 'ppn';
 
-            $bankDisplay = $item->cast_account_id
-                ? trim(($item->cast_account_bank ? $item->cast_account_bank . ' - ' : '') . ($item->cast_account_name ?? ''))
-                : ($item->ppn_status === TaxPayment::PPN_STATUS_LEBIH_BAYAR ? 'Kompensasi Lebih Bayar (Kas Rp 0)' : 'Nihil (Kas Rp 0)');
+            if ($item->cast_account_id) {
+                $bankDisplay = trim(($item->cast_account_bank ? $item->cast_account_bank . ' - ' : '') . ($item->cast_account_name ?? ''));
+            } elseif ($item->ppn_status === TaxPayment::PPN_STATUS_LEBIH_BAYAR) {
+                $bankDisplay = 'Masuk Saldo 10703 (Kas Rp 0)';
+            } elseif ((float) $item->ppn_overpayment_used > 0) {
+                $bankDisplay = 'Lunas via Saldo 10703 (Kas Rp 0)';
+            } else {
+                $bankDisplay = 'Nihil (Kas Rp 0)';
+            }
 
             return [
                 'id' => $item->id,
@@ -339,6 +349,10 @@ class TaxPaymentController extends Controller
                 'tax_label' => $item->tax_label,
                 'tax_group' => $group,
                 'ppn_status' => $item->ppn_status,
+                'ppn_overpayment_added' => (float) $item->ppn_overpayment_added,
+                'ppn_overpayment_added_formatted' => 'Rp ' . number_format((float) $item->ppn_overpayment_added, 0, ',', '.'),
+                'ppn_overpayment_used' => (float) $item->ppn_overpayment_used,
+                'ppn_overpayment_used_formatted' => 'Rp ' . number_format((float) $item->ppn_overpayment_used, 0, ',', '.'),
                 'nominal_paid' => (float) $item->nominal_paid,
                 'nominal_paid_formatted' => 'Rp ' . number_format((float) $item->nominal_paid, 0, ',', '.'),
                 'ntpn' => $item->ntpn ?: '-',
@@ -397,6 +411,8 @@ class TaxPaymentController extends Controller
             'ntpn' => ['nullable', 'string', 'max:50'],
             'ppn_keluaran' => ['nullable', 'numeric', 'min:0'],
             'ppn_masukan' => ['nullable', 'numeric', 'min:0'],
+            'use_overpayment' => ['nullable', 'boolean'],
+            'ppn_overpayment_used' => ['nullable', 'numeric', 'min:0'],
             'nominal_pph' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
@@ -417,8 +433,12 @@ class TaxPaymentController extends Controller
         $ppnKeluaran = 0.0;
         $ppnMasukan = 0.0;
         $ppnMasukanCredited = 0.0;
+        $ppnOverpaymentAdded = 0.0;
+        $ppnOverpaymentUsed = 0.0;
         $ppnStatus = null;
         $nominalPaid = 0.0;
+        $useOverpayment = filter_var($validated['use_overpayment'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $requestedOverpaymentUsed = round((float) ($validated['ppn_overpayment_used'] ?? 0), 2);
 
         if ($taxType === TaxPayment::TAX_TYPE_PPN) {
             $ppnKeluaran = round((float) ($validated['ppn_keluaran'] ?? 0), 2);
@@ -432,12 +452,44 @@ class TaxPaymentController extends Controller
             }
 
             if ($ppnKeluaran > $ppnMasukan) {
+                $rawKurangBayar = round($ppnKeluaran - $ppnMasukan, 2);
                 $ppnMasukanCredited = $ppnMasukan;
-                $nominalPaid = round($ppnKeluaran - $ppnMasukan, 2);
                 $ppnStatus = TaxPayment::PPN_STATUS_KURANG_BAYAR;
+
+                if ($useOverpayment) {
+                    $availableOverpayment = TaxPayment::getAvailableOverpaymentBalance();
+                    if ($availableOverpayment <= 0) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'Saldo Lebih Bayar PPN (10703) tidak tersedia.',
+                        ], 422);
+                    }
+
+                    $targetUse = $requestedOverpaymentUsed > 0
+                        ? $requestedOverpaymentUsed
+                        : min($rawKurangBayar, $availableOverpayment);
+
+                    if ($targetUse > $availableOverpayment) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'Nominal pemotongan melebihi Saldo Lebih Bayar PPN (10703) yang tersedia (Rp ' . number_format($availableOverpayment, 0, ',', '.') . ').',
+                        ], 422);
+                    }
+                    if ($targetUse > $rawKurangBayar) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'Nominal pemotongan tidak boleh melebihi nominal Kurang Bayar.',
+                        ], 422);
+                    }
+
+                    $ppnOverpaymentUsed = round($targetUse, 2);
+                }
+
+                $nominalPaid = round($rawKurangBayar - $ppnOverpaymentUsed, 2);
             } elseif ($ppnMasukan > $ppnKeluaran) {
-                // Lebih Bayar: hanya kreditkan sebesar PPN Keluaran agar sisa Lebih Bayar tetap di 10701
-                $ppnMasukanCredited = $ppnKeluaran;
+                // Lebih Bayar: tutup seluruh 10701 dan pindahkan selisih lebih bayar ke Debet 10703
+                $ppnMasukanCredited = $ppnMasukan;
+                $ppnOverpaymentAdded = round($ppnMasukan - $ppnKeluaran, 2);
                 $nominalPaid = 0.0;
                 $ppnStatus = TaxPayment::PPN_STATUS_LEBIH_BAYAR;
             } else {
@@ -474,6 +526,19 @@ class TaxPaymentController extends Controller
         try {
             TaxPayment::ensureTaxAccountsExist();
 
+            if ($taxType === TaxPayment::TAX_TYPE_PPN && $ppnOverpaymentUsed > 0) {
+                // Re-verify 10703 balance inside transaction to avoid race condition
+                $acct10703Lock = Account::where('code', TaxPayment::PPN_LEBIH_BAYAR_CODE)->lockForUpdate()->first();
+                $freshBalance = $acct10703Lock ? TaxPayment::getAvailableOverpaymentBalance() : 0.0;
+                if ($ppnOverpaymentUsed > $freshBalance) {
+                    DB::rollBack();
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Saldo Lebih Bayar PPN (10703) berubah dan tidak mencukupi.',
+                    ], 422);
+                }
+            }
+
             $castAccount = null;
             if (!empty($validated['cast_account_id'])) {
                 $castAccount = CastAccount::where('id', (int) $validated['cast_account_id'])
@@ -502,6 +567,8 @@ class TaxPaymentController extends Controller
                 'ppn_keluaran' => $ppnKeluaran,
                 'ppn_masukan' => $ppnMasukan,
                 'ppn_masukan_credited' => $ppnMasukanCredited,
+                'ppn_overpayment_added' => $ppnOverpaymentAdded,
+                'ppn_overpayment_used' => $ppnOverpaymentUsed,
                 'ppn_status' => $ppnStatus,
                 'nominal_paid' => $nominalPaid,
                 'status' => TaxPayment::STATUS_POSTED,
@@ -515,6 +582,7 @@ class TaxPaymentController extends Controller
             if ($taxType === TaxPayment::TAX_TYPE_PPN) {
                 $acctKeluaran = Account::where('code', TaxPayment::PPN_KELUARAN_CODE)->firstOrFail();
                 $acctMasukan = Account::where('code', TaxPayment::PPN_MASUKAN_CODE)->firstOrFail();
+                $acctLebihBayar = Account::where('code', TaxPayment::PPN_LEBIH_BAYAR_CODE)->firstOrFail();
                 $primaryAccountId = $acctKeluaran->id;
 
                 if ($ppnKeluaran > 0) {
@@ -529,15 +597,39 @@ class TaxPaymentController extends Controller
                     ]);
                 }
 
+                if ($ppnOverpaymentAdded > 0) {
+                    CustomHelper::insertJournalEntry([
+                        'account_id' => $acctLebihBayar->id,
+                        'reference_type' => TaxPayment::class,
+                        'reference_id' => $taxPayment->id,
+                        'description' => "Saldo Lebih Bayar PPN Masa {$periodLabel}",
+                        'date' => $paymentDate,
+                        'debit' => $ppnOverpaymentAdded,
+                        'credit' => 0,
+                    ]);
+                }
+
                 if ($ppnMasukanCredited > 0) {
                     CustomHelper::insertJournalEntry([
                         'account_id' => $acctMasukan->id,
                         'reference_type' => TaxPayment::class,
                         'reference_id' => $taxPayment->id,
-                        'description' => "Kompensasi Kredit PPN Masukan Masa {$periodLabel}{$ntpnText}",
+                        'description' => "Penutupan / Kredit PPN Masukan Masa {$periodLabel}{$ntpnText}",
                         'date' => $paymentDate,
                         'debit' => 0,
                         'credit' => $ppnMasukanCredited,
+                    ]);
+                }
+
+                if ($ppnOverpaymentUsed > 0) {
+                    CustomHelper::insertJournalEntry([
+                        'account_id' => $acctLebihBayar->id,
+                        'reference_type' => TaxPayment::class,
+                        'reference_id' => $taxPayment->id,
+                        'description' => "Pemakaian Saldo Lebih Bayar PPN untuk Masa {$periodLabel}{$ntpnText}",
+                        'date' => $paymentDate,
+                        'debit' => 0,
+                        'credit' => $ppnOverpaymentUsed,
                     ]);
                 }
             } else {
@@ -647,15 +739,25 @@ class TaxPaymentController extends Controller
             $keluaranFmt = 'Rp ' . number_format($payment->ppn_keluaran, 0, ',', '.');
             $creditedFmt = 'Rp ' . number_format($payment->ppn_masukan_credited, 0, ',', '.');
             $paidFmt = 'Rp ' . number_format($payment->nominal_paid, 0, ',', '.');
+            $addedFmt = 'Rp ' . number_format((float) $payment->ppn_overpayment_added, 0, ',', '.');
+            $usedFmt = 'Rp ' . number_format((float) $payment->ppn_overpayment_used, 0, ',', '.');
 
             if ($payment->ppn_status === TaxPayment::PPN_STATUS_LEBIH_BAYAR) {
-                $sisaLebihBayar = max(0, $payment->ppn_masukan - $payment->ppn_masukan_credited);
-                $sisaFmt = 'Rp ' . number_format($sisaLebihBayar, 0, ',', '.');
-                $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar / Kompensasi): Sistem menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan sisa Lebih Bayar sebesar {$sisaFmt} tetap tercatat di akun 10701 untuk kompensasi masa berikutnya.";
+                if ((float) $payment->ppn_overpayment_added > 0) {
+                    $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar ke Akun 10703): Sistem menutup PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mencatat saldo Lebih Bayar sebesar {$addedFmt} di posisi Debet akun Lebih Bayar PPN (10703), dan mengkreditkan seluruh PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan saldo {$addedFmt} di 10703 siap dipotongkan di masa berikutnya.";
+                } else {
+                    $sisaLebihBayar = max(0, $payment->ppn_masukan - $payment->ppn_masukan_credited);
+                    $sisaFmt = 'Rp ' . number_format($sisaLebihBayar, 0, ',', '.');
+                    $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar / Kompensasi): Sistem menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan sisa Lebih Bayar sebesar {$sisaFmt} tetap tercatat di akun 10701 untuk kompensasi masa berikutnya.";
+                }
             } elseif ($payment->ppn_status === TaxPayment::PPN_STATUS_NIHIL) {
                 $mechanismNote = "Mekanisme Jurnal PPN (Nihil): Sistem menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt} tanpa pengeluaran kas/bank.";
             } else {
-                $mechanismNote = "Mekanisme Jurnal PPN: Sistem otomatis menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mengkreditkan saldo PPN Masukan (10701) sebesar {$creditedFmt}, dan mengurangi saldo {$bankName} sebesar selisih kurang bayar {$paidFmt}.";
+                if ((float) $payment->ppn_overpayment_used > 0) {
+                    $mechanismNote = "Mekanisme Jurnal PPN (Dipotong Saldo Lebih Bayar 10703): Sistem menutup PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}, memotong Saldo Lebih Bayar PPN (10703) di posisi Kredit sebesar {$usedFmt}, dan mengurangi saldo {$bankName} sebesar sisa kurang bayar {$paidFmt}.";
+                } else {
+                    $mechanismNote = "Mekanisme Jurnal PPN: Sistem otomatis menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mengkreditkan saldo PPN Masukan (10701) sebesar {$creditedFmt}, dan mengurangi saldo {$bankName} sebesar selisih kurang bayar {$paidFmt}.";
+                }
             }
         } else {
             $paidFmt = 'Rp ' . number_format($payment->nominal_paid, 0, ',', '.');
@@ -693,6 +795,16 @@ class TaxPaymentController extends Controller
                 'success' => false,
                 'message' => 'Data penyetoran pajak tidak ditemukan.',
             ], 404);
+        }
+
+        if ((float) $payment->ppn_overpayment_added > 0) {
+            $availableOverpayment = TaxPayment::getAvailableOverpaymentBalance();
+            if ($availableOverpayment < (float) $payment->ppn_overpayment_added) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak dapat menghapus data Lebih Bayar ini karena saldo 10703 sudah terpakai untuk memotong pembayaran PPN berikutnya. Hapus transaksi pemakai saldo 10703 terlebih dahulu.',
+                ], 422);
+            }
         }
 
         DB::beginTransaction();
