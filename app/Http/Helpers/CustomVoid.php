@@ -787,8 +787,8 @@ class CustomVoid
                     'reference_type' => InvoiceClient::class,
                     'description' => "PPN invoice " . $invoice->invoice_number,
                     'date' => $invoice->invoice_date ?? Carbon::now(),
-                    'debit' => 0,
-                    'credit' => $price_ppn,
+                    'debit' => $price_ppn,
+                    'credit' => 0,
                 ], [
                     'account_id' => $acct_ppn->id,
                     'reference_id' => $invoice->id,
@@ -801,8 +801,8 @@ class CustomVoid
                     'reference_type' => InvoiceClient::class,
                     'description' => "PPN invoice " . $invoice->invoice_number,
                     'date' => $invoice->invoice_date ?? Carbon::now(),
-                    'debit' => 0,
-                    'credit' => $price_ppn,
+                    'debit' => $price_ppn,
+                    'credit' => 0,
                     'type' => JournalEntry::class,
                 ];
             }
