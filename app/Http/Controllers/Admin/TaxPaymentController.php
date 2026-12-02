@@ -592,8 +592,8 @@ class TaxPaymentController extends Controller
                         'reference_id' => $taxPayment->id,
                         'description' => "Penutupan PPN Keluaran Masa {$periodLabel}{$ntpnText}",
                         'date' => $paymentDate,
-                        'debit' => $ppnKeluaran,
-                        'credit' => 0,
+                        'debit' => 0,
+                        'credit' => $ppnKeluaran,
                     ]);
                 }
 
@@ -744,19 +744,19 @@ class TaxPaymentController extends Controller
 
             if ($payment->ppn_status === TaxPayment::PPN_STATUS_LEBIH_BAYAR) {
                 if ((float) $payment->ppn_overpayment_added > 0) {
-                    $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar ke Akun 10703): Sistem menutup PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mencatat saldo Lebih Bayar sebesar {$addedFmt} di posisi Debet akun Lebih Bayar PPN (10703), dan mengkreditkan seluruh PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan saldo {$addedFmt} di 10703 siap dipotongkan di masa berikutnya.";
+                    $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar ke Akun 10703): Sistem menutup PPN Keluaran (20301) di posisi Kredit sebesar {$keluaranFmt}, mencatat saldo Lebih Bayar sebesar {$addedFmt} di posisi Debet akun Lebih Bayar PPN (10703), dan mengkreditkan seluruh PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan saldo {$addedFmt} di 10703 siap dipotongkan di masa berikutnya.";
                 } else {
                     $sisaLebihBayar = max(0, $payment->ppn_masukan - $payment->ppn_masukan_credited);
                     $sisaFmt = 'Rp ' . number_format($sisaLebihBayar, 0, ',', '.');
-                    $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar / Kompensasi): Sistem menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan sisa Lebih Bayar sebesar {$sisaFmt} tetap tercatat di akun 10701 untuk kompensasi masa berikutnya.";
+                    $mechanismNote = "Mekanisme Jurnal PPN (Lebih Bayar / Kompensasi): Sistem menutup saldo PPN Keluaran (20301) di posisi Kredit sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}. Tidak ada pengeluaran kas/bank (Rp 0), dan sisa Lebih Bayar sebesar {$sisaFmt} tetap tercatat di akun 10701 untuk kompensasi masa berikutnya.";
                 }
             } elseif ($payment->ppn_status === TaxPayment::PPN_STATUS_NIHIL) {
-                $mechanismNote = "Mekanisme Jurnal PPN (Nihil): Sistem menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt} tanpa pengeluaran kas/bank.";
+                $mechanismNote = "Mekanisme Jurnal PPN (Nihil): Sistem menutup saldo PPN Keluaran (20301) di posisi Kredit sebesar {$keluaranFmt} dan mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt} tanpa pengeluaran kas/bank.";
             } else {
                 if ((float) $payment->ppn_overpayment_used > 0) {
-                    $mechanismNote = "Mekanisme Jurnal PPN (Dipotong Saldo Lebih Bayar 10703): Sistem menutup PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}, memotong Saldo Lebih Bayar PPN (10703) di posisi Kredit sebesar {$usedFmt}, dan mengurangi saldo {$bankName} sebesar sisa kurang bayar {$paidFmt}.";
+                    $mechanismNote = "Mekanisme Jurnal PPN (Dipotong Saldo Lebih Bayar 10703): Sistem menutup PPN Keluaran (20301) di posisi Kredit sebesar {$keluaranFmt}, mengkreditkan PPN Masukan (10701) sebesar {$creditedFmt}, memotong Saldo Lebih Bayar PPN (10703) di posisi Kredit sebesar {$usedFmt}, dan mengurangi saldo {$bankName} sebesar sisa kurang bayar {$paidFmt}.";
                 } else {
-                    $mechanismNote = "Mekanisme Jurnal PPN: Sistem otomatis menutup saldo PPN Keluaran (20301) di posisi Debet sebesar {$keluaranFmt}, mengkreditkan saldo PPN Masukan (10701) sebesar {$creditedFmt}, dan mengurangi saldo {$bankName} sebesar selisih kurang bayar {$paidFmt}.";
+                    $mechanismNote = "Mekanisme Jurnal PPN: Sistem otomatis menutup saldo PPN Keluaran (20301) di posisi Kredit sebesar {$keluaranFmt}, mengkreditkan saldo PPN Masukan (10701) sebesar {$creditedFmt}, dan mengurangi saldo {$bankName} sebesar selisih kurang bayar {$paidFmt}.";
                 }
             }
         } else {
